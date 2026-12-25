@@ -1,280 +1,198 @@
+# ==============================================================================
+# 正試成績計算主程式（科目 × 年級總成績完整版）
+# ==============================================================================
+# 說明：
+#   - 讀取各科目 CSV 原始作答檔與對應答案檔，計算個人總平均、各向度通過率、
+#     縣市／全體排名與 PR 值，以及班級、學校、縣市、全體四層級統計表。
+#   - 已改用 R/config.R 管理路徑與年度例外題規則、R/utils.R 取代已下架套件 dummies。
+#   - 原始舊檔備份於 legacy/正試成績計算/正試程式-1020(csv科目年級總成績完整版).R。
+# ==============================================================================
+
 library(data.table)
-library(tidyverse)
-library(openxlsx) # write.xlsx
-library(readxl) # read_excel
-library(dummies) # dummy
-library(rio) # export
-library(Rmpfr) # 浮點數
-#計算到小數點十五位
-options(digits=15)
-# "E:\\台中教育大學\\學力工作\\20200729-學力人數統計\\縣市csv合併\\台中市合併.xlsx"
-# "C:/Users/user/Documents/台中教育大學/學力工作/20200729-學力人數統計/縣市csv合併"
-old.path<- "C:/Users/user/Documents/台中教育大學/學力工作/20200729-學力人數統計/00計分用-0812/00科目csv"
-new.path<-list.files(path = old.path,full.names = T)#指定資料夾內的資料夾清單
-counties<-new.path %>% basename() %>% strsplit( "[,. ]") 
-# length(new.path)
-# 迴圈 個別讀檔 加上範圍 
-df<-data.table() #   :length(new.path)
-system.time(
-  
-#第一個 迴圈 按照科目讀取檔案 #測試中 先固定一個科目 #  1:4
-for(i in 1:4 ){
-  # 新縣市 開始前 重置
-  df<-data.table()
-  dn<-new.path[i] %>% basename() %>% strsplit( "[,. ]") 
-  counties.name<-dn[[1]][1]
-  # 建立繪圖存檔用 資料夾
-  dir.create(paste("C:/Users/user/Desktop/",counties.name,sep = ""))
-  # 讀入 檔案
-  df <- fread(new.path[i],na.strings = "")
-  # 按照 縣市、年級、班級代號、座號 排序 資料
-  df <- setorder(df,縣市,年級,班級代碼,座號)
+library(dplyr)
+library(openxlsx)
+library(readxl)
 
-  #班級 必為類別
-  df$班級代碼 <- as.factor(df$班級代碼) 
-  # 合併檔輸出後 ，將  NA 的 部分 設為 "0"
-  df[is.na(df)  == TRUE]  <- "0"
-  # 計算 該縣市 科目種類 與 年級 種類
-# 科目種類<- df  %>% group_by(測驗科目代碼,年級) %>% summarise(總人數 = n() , .groups = 'drop_last' ) 
-  # data.table
-  科目種類<- df[,.(N = .N),by = .(測驗科目代碼,年級)]
-  # 取得 指定 科目種類 與 年級 種類 作答反應 與 答案
-  # 第二個迴圈 按照 科目 與 年級 讀取 資料 與 答案
-  # 1:nrow(科目種類)
-  for(j in 1:nrow(科目種類) ){
-    
-    指定科目 <- 科目種類[j,1]
-    
-    # 指定 答案
-    if (指定科目 == "C" )   { 指定年級 <- paste( "國",科目種類[[j,2]] ,  sep="")
-    ans <- read_excel("C:/Users/user/Documents/台中教育大學/學力工作/20200729-學力人數統計/答案/109計分用答案檔-國文.xlsx" 
-           , sheet = 指定年級 )   }    else{
-             if (指定科目 == "E")    {
-            指定年級 <- paste( "英",科目種類[[j,2]] ,  sep="")
-            ans <- read_excel("C:/Users/user/Documents/台中教育大學/學力工作/20200729-學力人數統計/答案/109計分用答案檔-英文.xlsx" 
-                              , sheet = 指定年級 )   }    else{
-            if (指定科目 == "M")    {
-             指定年級 <- paste( "數",科目種類[[j,2]] ,  sep="")
-             ans <- read_excel("C:/Users/user/Documents/台中教育大學/學力工作/20200729-學力人數統計/答案/109計分用答案檔-數學.xlsx" 
-             , sheet = 指定年級 )     }  else{  
-              if (指定科目 == "S")    {
-               指定年級 <- paste( "自",科目種類[[j,2]] ,  sep="")
-                ans <- read_excel("C:/Users/user/Documents/台中教育大學/學力工作/20200729-學力人數統計/答案/109計分用答案檔-自然.xlsx" 
-               , sheet = 指定年級 )     }
-               }
-              }
-           }
-    
-    
-    # 重置 data.table
-    df.s <- data.table()
-    
-    # 指定縣市 作答資料 ， 排除 缺考的學生
-#    df.s <-  df   %>%  
-#      filter(測驗科目代碼 == paste( 科目種類[[j,1]] ,  sep="") & 年級 == paste( 科目種類[[j,2]] ,  sep="") & 缺考 == "0") 
-    df.s <-  df[測驗科目代碼 == paste( 科目種類[[j,1]] ,  sep="") & 年級 == paste( 科目種類[[j,2]] ,  sep="") & 缺考 == "0"]
-    
-    # 如果是 數學 四年級 第18題 移除
-    if (指定年級 == "數4" ){
-      df.s<-df.s[,-39]
-    }
-    
-    # 如果是 數學 五年級 第19題 答案1 跟 2都行 ，改為 9 
-    if (指定年級 == "數5" ){
-      df.s$第19題<-gsub("1", "9",df.s$第19題)
-      df.s$第19題<-gsub("2", "9",df.s$第19題)
-      df.s$第19題<-gsub("99", "9",df.s$第19題) #複選1,2也對
-    }
-    
-    # 如果是 數學 六年級 第25題 移除
-    if (指定年級 == "數6" ){
-      df.s<-df.s[,-46]
-    }
-    # 如果是 國語文 八年級  第8題 移除
-    if (指定年級 == "國8" ){
-      df.s<-df.s[,-29]
-    }
-    # 根據 答案檔 指定題目的數量
-    df.s <-  df.s[,1:(21+nrow(ans))]
-    
-    
-    # 特定科目 需要 個別設定
-    
-    ########################################
-    ########################################
-    #  成績計算
-    ########################################
-    ########################################
-    # 注意 題目的順序  必須正確(1.2.3.4....n)
-    df.q<- df.s[,-1:-21] %>% data.table() #前 21 欄是學生基本資料
-    key   <- ans
-    # 注意 答案的順序 必須正確(1.2.3.4....n)
-    key.a <- c(key$正確答案)  
-    
-    # 根據 正確答案 核對出 二元作答反應
-    files<- length(c(df.s[[1]]))
-    df.binary.response <- data.frame()
-    key.a.all<- do.call("rbind", rep(list(key.a), files))
-    df.binary.response     <- ifelse( df.q == (key.a.all), 1, 0)
-    
-    
-    
-    # 將 NA部分處理為 0
-    df.binary.response[is.na(df.binary.response)  == TRUE]  <- 0 
-    # 修改 二元作答反應欄位名
-    names(df.binary.response)<-gsub("第", "二元第",names(df.binary.response))
-    
-    # 計算 個人通過率、個人平均通過率、個人 各向度通過率
-    總平均 <- rowSums(df.binary.response)/ncol(df.binary.response)
-    # 分出向度 # 警告訊息 與 計算過程無關
-    key.dummy<- data.table(dummy(key$評量向度))
-    names(key.dummy)<-c(levels(factor(key$評量向度)))
-    
-    # 如果是 英文 五年級 第 34 題跨向度
-    if (指定年級 == "英5" ){
-      key.dummy$`閱讀能力-文化節慶理解`[34] <- "1"
-    }
-    
-    
-    
-    # 計算向度總分平均
-    sets <- apply(key.dummy, 2, function(XXX) data.table(df.binary.response[, XXX == 1]))
-    names(sets) <- c(levels(factor(key$評量向度)))
-    # 計算向度平均值
-    l1<-lapply(sets,function(x)  rowSums(x)/ncol(x))
-    d1<-do.call("cbind",l1)
-    ##############################################################
-    # 個人身分資訊 與 成績 合併
-    soc.all<-data.table(df.s[,c(1:9,11,13:21)],總平均,d1) 
-    
-    # 班 與 校 必須排除 資源班+補考+缺考
-    #  全體 的 成績
-    soc.total<-soc.all   %>%
-      filter(缺考   == "0" & 補考   == "0" & 資源班   == "0")  %>% 
-      group_by(測驗科目代碼,年級)     %>%
-      summarise_if(is.numeric,~round(mean(.),15), na.rm = FALSE, .groups = 'drop_last')
-    
-#    soc.total<-soc.all[缺考   == "0" & 補考   == "0" & 資源班   == "0",lapply(.SD, mean),by = .(測驗科目代碼,年級)]
-    
-    # 計算 學生 PR值(全體含各縣市)
-    # dp <- dplyr::percent_rank(soc.all$總平均)
-    # soc.rank<- rank(-soc.all$總平均, ties.method ="min") 
-    dp.all <- (rank(soc.all$總平均, ties.method = "max", na.last = "keep") -1)/ (sum(!is.na(soc.all$總平均)) )
-    soc.rank.all<- rank(-soc.all$總平均, ties.method ="min") 
-    
-    
-    # 無條件捨去用
-#   floor_dec  <- function(x, level=1) round(x - 4.999999999999*10^(-level-1), level)
+options(digits = 15)
 
-    dp.all <-floor(dp.all*100+0.00000000000001)
-    # 將 RP值 = 100 的部分處理為 99
-    dp.all[dp.all  == 100]  <- 99
-    
-    # 根據 縣市 計算 學生 PR值(單獨 各縣市)
-    soc.Counties<-soc.all   %>%
-      filter(缺考   == "0" )  %>% 
-      group_by(縣市,測驗科目代碼,年級)     %>%
-      summarise(總人數 = n() , .groups = 'drop_last' ) 
-    # 縣市數量
-    Counties.files <- nrow(soc.Counties)
-    # 縣市名稱
-    # Counties.names <- c(levels(factor(soc.Counties$縣市))) 
-     Counties.names <- c(unique(soc.all[["縣市"]]))
-    
-    df.3 <- data.table()
-    df.4 <- data.table()
-    df.5 <- data.frame()
-    df.6 <- data.frame()
-    for(k in 1:Counties.files) {
-      df.Counties <- soc.all %>% filter(縣市   == Counties.names[k] )
-      df.3 <- (rank(df.Counties$總平均, ties.method = "max", na.last = "keep") -1)/ (sum(!is.na(df.Counties$總平均)) )
-      df.4 <- rbind(df.4, df.3)  
-      df.5 <- rank(-df.Counties$總平均, ties.method ="min") %>% data.frame()
-      df.6 <- rbind(df.6, df.5)
-    }
-    # 將 RP值 = 100 的部分處理為 99
-    df.4[df.4  == 100]  <- 99
-    names(df.4) = "百分等級(縣市PR值)"
-    names(df.6) = "排名(縣市)"
-    df.4 <-floor(df.4*100+0.00000000000001)
-    # 將 RP值 = 100 的部分處理為 99
-    df.4[df.4  == 100]  <- 99
-    # 篩選 出 缺考名單
-    # df.miss <-  df[,c(-10,-12)] %>%  
-    #   filter(測驗科目代碼 == paste( 科目種類[[j,1]] ,  sep="") & 年級 == paste( 科目種類[[j,2]] ,  sep="") & 缺考 == "3") 
-    
-    # 整合 個人成績
-    soc.person <- data.table(df.s[,c(1:9,11,13:21)],df.6,df.4,`排名(全體)` = soc.rank.all,`百分等級(全體PR值)` = dp.all,總平均,d1,df.q,df.binary.response)
-    # 各校 中 各班的 成績
-    soc.class<-soc.all   %>%
-      filter(缺考   == "0" & 補考   == "0" & 資源班   == "0")  %>%
-      group_by(縣市,學校代碼,學校名稱,測驗科目代碼,年級,班級代碼)   %>%
-      summarise_if(is.numeric,~round(mean(.)+0.0000000000000001,15), na.rm = FALSE, .groups = 'drop_last')
-    # 各校的 成績
-    soc.school<-soc.all   %>%
-      filter(缺考   == "0" & 補考   == "0" & 資源班   == "0")  %>%
-      group_by(縣市,學校代碼,學校名稱,測驗科目代碼,年級) %>%
-      summarise_if(is.numeric,~round(mean(.)+0.0000000000000001,15), na.rm = FALSE, .groups = 'drop_last') 
-    #  各縣市 的 成績
-    soc.counties<-soc.all   %>%
-      filter(缺考   == "0" & 補考   == "0" & 資源班   == "0")  %>% 
-      group_by(縣市,測驗科目代碼,年級)     %>%
-      summarise_if(is.numeric,~round(mean(.)+0.0000000000000001,15), na.rm = FALSE, .groups = 'drop_last')
-    #  全體 的 成績
-    soc.total<-soc.all   %>%
-      filter(缺考   == "0" & 補考   == "0" & 資源班   == "0")  %>% 
-      group_by(測驗科目代碼,年級)     %>%
-      summarise_if(is.numeric,~round(mean(.)+0.0000000000000001,15), na.rm = FALSE, .groups = 'drop_last')
-    ########################################
-    ########################################
-    #  匯出資料
-    ########################################
-    ########################################
-    wb <- createWorkbook()
-    
-    #  addWorksheet(wb, sheetName = "原始資料")
-    addWorksheet(wb, sheetName = "個人成績計算")
-    addWorksheet(wb, sheetName = "各校各班通過率")
-    addWorksheet(wb, sheetName = "各校通過率")
-    addWorksheet(wb, sheetName = "縣市通過率")
-    addWorksheet(wb, sheetName = "全體通過率")
-    
-    #  writeData(wb, sheet = "原始資料"       , x = df.s)
-    writeData(wb, sheet = "個人成績計算"   , x = soc.person)
-    writeData(wb, sheet = "各校各班通過率" , x = soc.class)
-    writeData(wb, sheet = "各校通過率"     , x = soc.school)
-    writeData(wb, sheet = "縣市通過率"     , x = soc.counties)
-    writeData(wb, sheet = "全體通過率"     , x = soc.total)
-    # writeData(wb, sheet = "缺考名單"       , x = df.miss)
-    
-    saveWorkbook(wb, paste( "C:/Users/user/Desktop/",counties.name,"/",counties.name,科目種類[[j,1]],科目種類[[j,2]],"(含班級).xlsx" ,  sep=""), overwrite = TRUE)
-    # 個人成績計算
-    # 成績匯出
-    # write_excel_csv(soc.person,
-    #                 file = paste( "C:/Users/user/Desktop/嘉義縣",科目種類[[j,1]],科目種類[[j,2]],".csv" ,  sep=""),
-    #                 sep  = ",",
-    #                 bom  = T )
-    # 
-    # 
-    # 
-    # fwrite(soc.person,
-    #        file = paste( "C:/Users/user/Desktop/嘉義縣",科目種類[[j,1]],科目種類[[j,2]],".csv" ,  sep=""),
-    #        sep  = ",",
-    #        bom  = T )
-    # 
-    #  # 匯出檔案
-    #  export(list(原始資料          = df.s,
-    #              個人成績計算      = soc.person,
-    #              各校各班通過率    = soc.class,
-    #              各校通過率        = soc.school,
-    #              縣市通過率        = soc.total,
-    #              缺考名單          = df.miss), 
-    #              paste( "C:/Users/user/Desktop/",counties.name,"/",counties.name,科目種類[[j,1]],科目種類[[j,2]],".xlsx" ,  sep=""))
-    #  
-    
-    
-    
-  } #第二迴圈 各科目 與 年級
-} #第一迴圈 縣市
+.load_scoring_deps <- function() {
+  root <- if (file.exists("R/config.R")) "." else ".."
+  source(file.path(root, "R", "config.R"), encoding = "UTF-8")
+  source(file.path(root, "R", "utils.R"), encoding = "UTF-8")
+}
+.load_scoring_deps()
 
-)
+#' 依科目代碼取得中文前綴與對應答案檔路徑
+.resolve_answer_sheet <- function(subject_code, grade_val, cfg) {
+  prefix_map <- c(C = "國", E = "英", M = "數", S = "自")
+  subj_code  <- as.character(subject_code)
+  if (!subj_code %in% names(prefix_map)) {
+    stop("未知的測驗科目代碼：", subj_code)
+  }
+  sheet_name <- paste0(prefix_map[[subj_code]], grade_val)
+  ans_file   <- file.path(cfg$scoring$answer_dir, cfg$scoring$answer_files[[subj_code]])
+  list(sheet_name = sheet_name, ans_file = ans_file)
+}
+
+#' 執行正試成績批次計算
+#'
+#' @param cfg 專案設定（預設呼叫 get_project_config()）
+#' @return 已輸出之 Excel 檔案路徑向量
+run_formal_scoring <- function(cfg = get_project_config()) {
+  old.path <- cfg$scoring$input_dir
+  new.path <- list.files(path = old.path, full.names = TRUE)
+  if (length(new.path) == 0L) {
+    stop("找不到輸入檔案，請確認 cfg$scoring$input_dir 路徑：", old.path)
+  }
+
+  ensure_dir(cfg$scoring$output_dir)
+  exported_files <- character(0)
+
+  # 第一個迴圈：依序處理目錄內所有科目／縣市 CSV 檔（取代原寫死 1:4）
+  for (i in seq_along(new.path)) {
+    dn            <- basename(new.path[i]) |> strsplit("[,. ]")
+    counties.name <- dn[[1]][1]
+    out_subdir    <- file.path(cfg$scoring$output_dir, counties.name)
+    ensure_dir(out_subdir)
+
+    # 讀入檔案並依 (縣市, 年級, 班級代碼, 座號) 排序
+    df <- fread(new.path[i], na.strings = "", encoding = "UTF-8")
+    setorder(df, 縣市, 年級, 班級代碼, 座號)
+    df$班級代碼 <- as.factor(df$班級代碼)
+    df[is.na(df)] <- "0"
+
+    # 取得此檔案包含的所有「科目 × 年級」組合
+    科目種類 <- df[, .(N = .N), by = .(測驗科目代碼, 年級)]
+
+    # 第二個迴圈：依科目與年級計分並匯出
+    for (j in seq_len(nrow(科目種類))) {
+      指定科目 <- as.character(科目種類[[j, 1]])
+      年級值   <- 科目種類[[j, 2]]
+
+      ans_info <- .resolve_answer_sheet(指定科目, 年級值, cfg)
+      指定年級 <- ans_info$sheet_name
+      ans      <- read_excel(ans_info$ans_file, sheet = 指定年級)
+
+      # 篩選指定科目年級並排除缺考學生
+      df.s <- df[
+        as.character(測驗科目代碼) == 指定科目 &
+          as.character(年級) == as.character(年級值) &
+          as.character(缺考) == "0"
+      ]
+      if (nrow(df.s) == 0L) next
+
+      # 套用年度例外題規則（例如 109 年 數4/數5/數6/國8 刪題或重編碼）
+      df.s <- apply_scoring_special_rules(df.s, 指定年級, cfg$scoring$special_rules)
+
+      # 依答案題數截取前 21 欄基本資料 + 題目欄
+      df.s <- df.s[, 1:(21L + nrow(ans)), with = FALSE]
+
+      # ------------------------------------------------------------------------
+      # 成績計算（前 21 欄為學生基本資料，第 22 欄起為依序排列之題目）
+      # ------------------------------------------------------------------------
+      df.q  <- df.s[, -1:-21, with = FALSE]
+      key   <- ans
+      key.a <- as.character(key$正確答案)
+
+      # 核對出二元作答反應
+      n_students <- nrow(df.s)
+      q_mat      <- as.matrix(df.q)
+      key_mat    <- matrix(rep(key.a, each = n_students), nrow = n_students, ncol = length(key.a))
+      bin_mat    <- ifelse(as.character(q_mat) == key_mat, 1L, 0L)
+      bin_mat    <- matrix(bin_mat, nrow = n_students, ncol = ncol(df.q))
+      bin_mat[is.na(bin_mat)] <- 0L
+
+      df.binary.response <- as.data.frame(bin_mat)
+      names(df.binary.response) <- gsub("第", "二元第", names(df.q))
+
+      # 計算個人總平均
+      總平均 <- rowSums(df.binary.response) / ncol(df.binary.response)
+
+      # 建構評量向度矩陣並套用跨向度規則（如 109 年 英5 第 34 題）
+      key.dummy <- make_dimension_matrix(key$評量向度)
+      key.dummy <- apply_dimension_special_rules(key.dummy, 指定年級, cfg$scoring$special_rules)
+      dim_names <- names(key.dummy)
+
+      # 計算個人各向度平均通過率
+      l1 <- lapply(dim_names, function(dn_col) {
+        idx <- which(key.dummy[[dn_col]] == 1L)
+        rowSums(df.binary.response[, idx, drop = FALSE]) / length(idx)
+      })
+      names(l1) <- dim_names
+      d1 <- do.call("cbind", l1)
+
+      # 合併個人身分資訊與成績
+      soc.all <- data.table(df.s[, c(1:9, 11, 13:21), with = FALSE], 總平均, d1)
+
+      # 計算全體排名與全體 PR 值
+      all_pr_rank <- calc_pr_and_rank(soc.all$總平均)
+
+      # 依縣市分別計算縣市排名與縣市 PR 值（維持原有縣市順序）
+      counties_names <- unique(soc.all[["縣市"]])
+      county_pr_list   <- vector("list", length(counties_names))
+      county_rank_list <- vector("list", length(counties_names))
+      for (k in seq_along(counties_names)) {
+        df.Counties <- soc.all[縣市 == counties_names[k]]
+        res_k <- calc_pr_and_rank(df.Counties$總平均)
+        county_pr_list[[k]]   <- data.table(`百分等級(縣市PR值)` = res_k$pr)
+        county_rank_list[[k]] <- data.table(`排名(縣市)` = res_k$rank)
+      }
+      df.4 <- rbindlist(county_pr_list)
+      df.6 <- rbindlist(county_rank_list)
+
+      # 整合個人成績總表
+      soc.person <- data.table(
+        df.s[, c(1:9, 11, 13:21), with = FALSE],
+        df.6,
+        df.4,
+        `排名(全體)`         = all_pr_rank$rank,
+        `百分等級(全體PR值)` = all_pr_rank$pr,
+        總平均,
+        d1,
+        df.q,
+        df.binary.response
+      )
+
+      # 團體平均需排除 缺考、補考、資源班
+      soc_valid <- filter(
+        soc.all,
+        as.character(缺考) == "0" & as.character(補考) == "0" & as.character(資源班) == "0"
+      )
+
+      summarise_group <- function(tbl) {
+        summarise(tbl, across(where(is.numeric), ~ round_half_up(.x |> mean(), 15)), .groups = "drop")
+      }
+
+      soc.class    <- soc_valid |> group_by(縣市, 學校代碼, 學校名稱, 測驗科目代碼, 年級, 班級代碼) |> summarise_group()
+      soc.school   <- soc_valid |> group_by(縣市, 學校代碼, 學校名稱, 測驗科目代碼, 年級)           |> summarise_group()
+      soc.counties <- soc_valid |> group_by(縣市, 測驗科目代碼, 年級)                               |> summarise_group()
+      soc.total    <- soc_valid |> group_by(測驗科目代碼, 年級)                                     |> summarise_group()
+
+      # ------------------------------------------------------------------------
+      # 匯出 Excel
+      # ------------------------------------------------------------------------
+      wb <- createWorkbook()
+      addWorksheet(wb, sheetName = "個人成績計算")
+      addWorksheet(wb, sheetName = "各校各班通過率")
+      addWorksheet(wb, sheetName = "各校通過率")
+      addWorksheet(wb, sheetName = "縣市通過率")
+      addWorksheet(wb, sheetName = "全體通過率")
+
+      writeData(wb, sheet = "個人成績計算",   x = soc.person)
+      writeData(wb, sheet = "各校各班通過率", x = soc.class)
+      writeData(wb, sheet = "各校通過率",     x = soc.school)
+      writeData(wb, sheet = "縣市通過率",     x = soc.counties)
+      writeData(wb, sheet = "全體通過率",     x = soc.total)
+
+      out_file <- file.path(out_subdir, paste0(counties.name, 指定科目, 年級值, "(含班級).xlsx"))
+      saveWorkbook(wb, out_file, overwrite = TRUE)
+      exported_files <- c(exported_files, out_file)
+    }
+  }
+
+  invisible(exported_files)
+}
+
+if (!isTRUE(getOption("ntcu.no_autorun", FALSE))) {
+  system.time(run_formal_scoring())
+}

@@ -1,0 +1,14 @@
+# R session & IDE artifacts
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/
+
+# Local config override & generated data/outputs
+R/config.local.R
+data/
+output/
+*.tmp
+~$*.xlsx
+~$*.pptx
+Rplots.pdf
